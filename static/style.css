@@ -1,0 +1,5 @@
+body{font-family:Arial,sans-serif;background:#0f1115;color:#f6f8fa;margin:0}
+.container{max-width:1000px;margin:40px auto;padding:24px;background:#1b1f27;border-radius:12px}
+a{color:#58a6ff;margin-right:16px}.links a{display:inline-block;padding:10px 14px;background:#222b37;border-radius:8px;text-decoration:none}
+input,button{margin:8px 6px 8px 0;padding:10px}
+button{background:#2f81f7;border:none;color:white;border-radius:6px;cursor:pointer}

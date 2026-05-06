@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Image Vision</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main class="container"><h2>Image Vision</h2><a href="/">← Home</a>
+<input type="file" id="imageInput" accept="image/*"><button onclick="runImage()">Annotate Image</button>
+<p id="msg"></p><img id="result" style="max-width:100%;margin-top:12px;"/>
+</main>
+<script>
+async function runImage(){
+ const input=document.getElementById('imageInput');
+ if(!input.files.length){alert('Select image');return;}
+ const fd=new FormData(); fd.append('image',input.files[0]);
+ const r=await fetch('/image',{method:'POST',body:fd}); const j=await r.json();
+ if(!r.ok){document.getElementById('msg').innerText=j.error;return;}
+ document.getElementById('result').src=j.annotated_url+'?t='+Date.now();
+ document.getElementById('msg').innerText='Done';
+}
+</script></body></html>
