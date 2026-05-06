@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Video Vision</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main class="container"><h2>Video Vision</h2><a href="/">← Home</a>
+<input type="file" id="videoInput" accept="video/*"><button onclick="runVideo()">Annotate Video</button>
+<p id="msg"></p><video id="result" controls style="max-width:100%;margin-top:12px;"></video>
+</main>
+<script>
+async function runVideo(){
+ const input=document.getElementById('videoInput');
+ if(!input.files.length){alert('Select video');return;}
+ const fd=new FormData(); fd.append('video',input.files[0]);
+ document.getElementById('msg').innerText='Processing...';
+ const r=await fetch('/video',{method:'POST',body:fd}); const j=await r.json();
+ if(!r.ok){document.getElementById('msg').innerText=j.error;return;}
+ document.getElementById('result').src=j.annotated_url+'?t='+Date.now();
+ document.getElementById('msg').innerText='Done';
+}
+</script></body></html>

@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Data Annotation</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main class="container"><h2>Data Annotation (Clear)</h2><a href="/">← Home</a>
+<input type="file" id="img" accept="image/*"><input id="name" placeholder="annotation_name">
+<button onclick="saveAnn()">Save Annotation JSON</button><p>Click 2 points to create each box.</p>
+<canvas id="canvas" width="960" height="540" style="border:1px solid #444"></canvas>
+<p id="out"></p></main>
+<script>
+const c=document.getElementById('canvas'),ctx=c.getContext('2d'); let img=new Image(); let pts=[]; let boxes=[];
+document.getElementById('img').addEventListener('change',e=>{const f=e.target.files[0]; if(!f)return; img.src=URL.createObjectURL(f); img.onload=draw;});
+c.addEventListener('click',e=>{const r=c.getBoundingClientRect(); pts.push({x:e.clientX-r.left,y:e.clientY-r.top}); if(pts.length===2){const a=pts[0],b=pts[1]; boxes.push({x1:Math.min(a.x,b.x),y1:Math.min(a.y,b.y),x2:Math.max(a.x,b.x),y2:Math.max(a.y,b.y)}); pts=[]; draw();}});
+function draw(){ctx.clearRect(0,0,c.width,c.height); if(img.src)ctx.drawImage(img,0,0,c.width,c.height); ctx.strokeStyle='red'; ctx.lineWidth=2; boxes.forEach(b=>ctx.strokeRect(b.x1,b.y1,b.x2-b.x1,b.y2-b.y1));}
+async function saveAnn(){const name=document.getElementById('name').value||'annotation'; const r=await fetch('/save-annotation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,data:boxes})}); const j=await r.json(); document.getElementById('out').innerText='Saved: '+j.file;}
+</script></body></html>
