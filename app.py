@@ -132,6 +132,12 @@ def video_page():
     return jsonify({"annotated_url": f"/outputs/{out_name}"})
 
 
+
+
+@app.route("/attention")
+def attention_page():
+    return render_template("attention.html")
+
 @app.route("/annotation")
 def annotation_page():
     return render_template("annotation.html")

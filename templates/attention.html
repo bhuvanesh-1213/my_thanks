@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Human Attention Monitor</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <style>
+    .monitor-layout{display:grid;grid-template-columns:1.4fr 1fr;gap:18px}
+    .video-wrap{position:relative;background:#0b0e14;border-radius:12px;overflow:hidden;min-height:420px}
+    video,canvas{width:100%;height:auto;display:block}
+    #overlay{position:absolute;left:0;top:0;pointer-events:none}
+    .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+    .stat{background:#222b37;border-radius:10px;padding:12px}
+    .stat .k{font-size:12px;opacity:.8}
+    .stat .v{font-size:24px;font-weight:700}
+    .status-pill{display:inline-block;padding:7px 12px;border-radius:999px;font-weight:700}
+    .ok{background:#173f2b;color:#8ef0bf}
+    .warn{background:#4a2e12;color:#ffd39a}
+    .danger{background:#4c1722;color:#ff9cae}
+    .log{max-height:220px;overflow:auto;background:#131821;border-radius:10px;padding:10px;font-size:13px}
+    @media (max-width: 900px){.monitor-layout{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<main class="container">
+  <a href="/">← Back</a>
+  <h1>Human Attention Monitoring System</h1>
+  <p>Zoom meeting style live camera with face box, drowsiness alert (eyes closed), and attention tracking stats.</p>
+
+  <div class="monitor-layout">
+    <section>
+      <div class="video-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button id="startBtn">Start Monitoring</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <span id="status" class="status-pill warn">Idle</span>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k">Meeting Time</div><div id="meetingTime" class="v">00:00</div></div>
+        <div class="stat"><div class="k">Screen Focus Time</div><div id="focusTime" class="v">00:00</div></div>
+        <div class="stat"><div class="k">Away / Not looking</div><div id="awayTime" class="v">00:00</div></div>
+        <div class="stat"><div class="k">Drowsy Alerts</div><div id="drowsyCount" class="v">0</div></div>
+        <div class="stat"><div class="k">Focus Break Alerts</div><div id="awayCount" class="v">0</div></div>
+      </div>
+    </section>
+
+    <aside>
+      <h3>Event Log</h3>
+      <div id="log" class="log"></div>
+      <p style="opacity:.8">Rules: If eyes stay closed for ~1.5s OR face leaves screen for ~2s, beep alert is triggered.</p>
+    </aside>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('overlay');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+const drowsyCountEl = document.getElementById('drowsyCount');
+const awayCountEl = document.getElementById('awayCount');
+const meetingTimeEl = document.getElementById('meetingTime');
+const focusTimeEl = document.getElementById('focusTime');
+const awayTimeEl = document.getElementById('awayTime');
+
+let stream, camRunner, timerInt;
+let meetingSecs = 0, focusSecs = 0, awaySecs = 0;
+let drowsyCount = 0, awayCount = 0;
+let eyeClosedStart = null, faceMissingStart = null;
+let beepCooldown = 0;
+
+function formatTime(s){const m=Math.floor(s/60),sec=s%60;return `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`}
+function updateTimeUI(){meetingTimeEl.textContent=formatTime(meetingSecs);focusTimeEl.textContent=formatTime(focusSecs);awayTimeEl.textContent=formatTime(awaySecs)}
+function setStatus(text, cls){statusEl.className='status-pill '+cls; statusEl.textContent=text;}
+function log(msg){const t=new Date().toLocaleTimeString();logEl.innerHTML = `<div>[${t}] ${msg}</div>` + logEl.innerHTML}
+
+function beep(){
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const o = ac.createOscillator(); const g = ac.createGain();
+  o.type='square'; o.frequency.value=880; g.gain.value=0.06;
+  o.connect(g); g.connect(ac.destination); o.start();
+  setTimeout(()=>{o.stop();ac.close();},220);
+}
+
+function distance(a,b){const dx=a.x-b.x,dy=a.y-b.y;return Math.hypot(dx,dy)}
+function eyeAspectRatio(points, idx){
+  const p1=points[idx[0]], p2=points[idx[1]], p3=points[idx[2]], p4=points[idx[3]], p5=points[idx[4]], p6=points[idx[5]];
+  return (distance(p2,p6)+distance(p3,p5))/(2*distance(p1,p4));
+}
+
+const LEFT_EYE = [33,160,158,133,153,144];
+const RIGHT_EYE = [362,385,387,263,373,380];
+
+async function startMonitoring(){
+  stream = await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+  video.srcObject = stream;
+  await video.play();
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+
+  const faceMesh = new FaceMesh({locateFile: (f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`});
+  faceMesh.setOptions({maxNumFaces:1, refineLandmarks:true, minDetectionConfidence:0.6, minTrackingConfidence:0.6});
+
+  faceMesh.onResults((results)=>{
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    const now = Date.now();
+
+    if(results.multiFaceLandmarks && results.multiFaceLandmarks.length){
+      const lm = results.multiFaceLandmarks[0];
+      let minX=1,minY=1,maxX=0,maxY=0;
+      for(const p of lm){minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y)}
+      const x=minX*canvas.width,y=minY*canvas.height,w=(maxX-minX)*canvas.width,h=(maxY-minY)*canvas.height;
+      ctx.strokeStyle='#55ff9a'; ctx.lineWidth=3; ctx.strokeRect(x,y,w,h);
+
+      faceMissingStart = null;
+      const leftEAR = eyeAspectRatio(lm, LEFT_EYE);
+      const rightEAR = eyeAspectRatio(lm, RIGHT_EYE);
+      const ear = (leftEAR+rightEAR)/2;
+
+      if(ear < 0.20){
+        if(!eyeClosedStart) eyeClosedStart = now;
+        if(now - eyeClosedStart > 1500 && now > beepCooldown){
+          drowsyCount++; drowsyCountEl.textContent=drowsyCount;
+          setStatus('Eyes closed detected', 'danger');
+          log('Drowsiness alert - eyes closed too long');
+          beep(); beepCooldown = now + 1800;
+        }
+      } else {
+        eyeClosedStart = null;
+        setStatus('Focused', 'ok');
+      }
+
+      focusSecs++;
+    } else {
+      eyeClosedStart = null;
+      if(!faceMissingStart) faceMissingStart = now;
+      setStatus('Face not in screen', 'warn');
+      awaySecs++;
+
+      if(now - faceMissingStart > 2000 && now > beepCooldown){
+        awayCount++; awayCountEl.textContent=awayCount;
+        log('Focus break alert - face away from screen');
+        beep(); beepCooldown = now + 1800;
+      }
+    }
+  });
+
+  camRunner = new Camera(video, {onFrame: async ()=>{ await faceMesh.send({image: video}); }, width:1280, height:720});
+  camRunner.start();
+
+  timerInt = setInterval(()=>{meetingSecs++; updateTimeUI()},1000);
+  setStatus('Monitoring live', 'ok');
+  log('Monitoring started');
+  document.getElementById('startBtn').disabled = true;
+  document.getElementById('stopBtn').disabled = false;
+}
+
+function stopMonitoring(){
+  if(camRunner) camRunner.stop();
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  clearInterval(timerInt);
+  setStatus('Stopped', 'warn');
+  log('Monitoring stopped');
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('stopBtn').disabled = true;
+}
+
+document.getElementById('startBtn').addEventListener('click', ()=>startMonitoring().catch(e=>{log('Cannot start camera: '+e.message);setStatus('Camera error','danger')}));
+document.getElementById('stopBtn').addEventListener('click', stopMonitoring);
+</script>
+</body>
+</html>
